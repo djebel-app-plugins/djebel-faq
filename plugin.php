@@ -210,9 +210,17 @@ class Djebel_Faq_Plugin
         .djebel-plugin-faq-answer-content {
             /* A grid item keeps its content height without this, so the row can't collapse. */
             min-height: 0;
-            padding: 0 1.25rem 1rem 1.25rem;
+            padding: 0 1.25rem;
             color: #4b5563;
             line-height: 1.6;
+        }
+
+        /* The space under an answer. As padding it would stay open on a closed answer and show a
+           strip of the text. */
+        .djebel-plugin-faq-answer-content::after {
+            content: '';
+            display: block;
+            height: 1rem;
         }
 
         .djebel-plugin-faq-item.active .djebel-plugin-faq-answer {
@@ -230,7 +238,11 @@ class Djebel_Faq_Plugin
             }
             
             .djebel-plugin-faq-answer-content {
-                padding: 0 1rem 0.875rem 1rem;
+                padding: 0 1rem;
+            }
+
+            .djebel-plugin-faq-answer-content::after {
+                height: 0.875rem;
             }
         }
         </style>
