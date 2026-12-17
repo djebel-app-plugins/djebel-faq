@@ -324,9 +324,18 @@ class Djebel_Faq_Plugin
 
         $cache_faq = $options_obj->get('plugins.djebel-faq.cache');
         $cache_faq = !Dj_App_Util::isDisabled($cache_faq); // if not explicitly disabled.
+        $cache_params['enabled'] = $cache_faq;
+
+        // Taken before the files are read, so one edited in between is seen on the next visit. This
+        // file counts too: an update of the plugin can change what it makes of the same answers.
+        if ($cache_faq) {
+            $source_files = $this->getSourceFiles($params);
+            $source_files[] = __FILE__;
+            $cache_params['stamp'] = Dj_App_File_Util::generateFilesStamp($source_files);
+        }
 
         // Try to get from cache
-        $cached_data = $cache_faq ? Dj_App_Cache::get($cache_key, $cache_params) : false;
+        $cached_data = Dj_App_Cache::get($cache_key, $cache_params);
 
         if (!empty($cached_data)) {
             return $cached_data;
@@ -342,13 +351,12 @@ class Djebel_Faq_Plugin
     }
     
     /**
-     * Generate FAQ data by scanning data directory for markdown/json files
+     * The files a collection's answers are in: markdown first, then JSON where a site asks for it.
      * @param array $params Optional params with 'id' for collection
      * @return array
      */
-    public function generateFaqData($params = [])
+    public function getSourceFiles($params = [])
     {
-        $faq_data = [];
         $data_dir = $this->getDataDirectory($params);
 
         if (!is_dir($data_dir)) {
@@ -356,27 +364,39 @@ class Djebel_Faq_Plugin
         }
 
         // Scan for markdown files
-        $md_files = glob($data_dir . '/*.md');
-
-        foreach ($md_files as $file) {
-            $faq_item = $this->loadFaqFromMarkdown($file);
-
-            if ($faq_item) {
-                $faq_data[] = $faq_item;
-            }
-        }
+        $source_files = glob($data_dir . '/*.md');
 
         $scan_for_json_files = Dj_App_Hooks::applyFilter('app.plugin.faq.scan_for_json', false);
 
         if ($scan_for_json_files) { // Scan for JSON files (backward compatibility)
             $json_files = glob($data_dir . '/*.json');
+            $source_files = array_merge($source_files, $json_files);
+        }
 
-            foreach ($json_files as $file) {
+        return $source_files;
+    }
+
+    /**
+     * Generate FAQ data by scanning data directory for markdown/json files
+     * @param array $params Optional params with 'id' for collection
+     * @return array
+     */
+    public function generateFaqData($params = [])
+    {
+        $faq_data = [];
+        $source_files = $this->getSourceFiles($params);
+
+        foreach ($source_files as $file) {
+            $ext = Dj_App_File_Util::getExt($file);
+
+            if ($ext == 'json') {
                 $faq_item = $this->loadFaqFromJson($file);
+            } else {
+                $faq_item = $this->loadFaqFromMarkdown($file);
+            }
 
-                if ($faq_item) {
-                    $faq_data[] = $faq_item;
-                }
+            if ($faq_item) {
+                $faq_data[] = $faq_item;
             }
         }
 
