@@ -31,6 +31,9 @@ class Djebel_Faq_Plugin
     // so a missing, unknown or duplicated sort value never leaves the list arbitrary.
     const SORT_FALLBACK_FIELDS = [ 'sort_order', 'file', 'title', ];
 
+    // The HTML an answer may keep. A site's filter can take tags out of it, never add one.
+    const ALLOWED_TAGS = [ 'p', 'br', 'strong', 'em', 'u', 'ul', 'ol', 'li', 'a', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'code', 'pre', ];
+
     private $plugin_id = 'djebel-faq';
     private $current_collection_id;
 
@@ -44,8 +47,22 @@ class Djebel_Faq_Plugin
         $shortcode_obj->addShortcode('djebel-faq', [ $this, 'renderFaq' ]);
     }
 
+    /**
+     * Prints one collection of answers for the [djebel-faq] shortcode. The app.plugin.faq.params
+     * filter gets the shortcode's params, so a site can set a default for every page. The actions
+     * app.plugin.faq.list_start and app.plugin.faq.list_end print inside the list, before and
+     * after the answers.
+     * @param array $params title, align, render_title, id
+     * @return string|void a comment when the collection has no answers
+     */
     public function renderFaq($params = [])
     {
+        $filtered_params = Dj_App_Hooks::applyFilter('app.plugin.faq.params', $params);
+
+        if (is_array($filtered_params)) {
+            $params = $filtered_params;
+        }
+
         $title = empty($params['title']) ? 'Frequently Asked Questions' : $params['title'];
         $title = Dj_App_String_Util::trim($title);
 
@@ -60,7 +77,8 @@ class Djebel_Faq_Plugin
             return '<!-- No FAQ data available -->';
         }
 
-        $this->renderAssets();
+        $list_ctx = [ 'params' => $params, 'faq_data' => $faq_data, ];
+        $this->renderAssets($list_ctx);
 
         ?>
 
@@ -70,6 +88,8 @@ class Djebel_Faq_Plugin
             <?php endif; ?>
 
             <div class="djebel-plugin-faq-list">
+                <?php Dj_App_Hooks::doAction('app.plugin.faq.list_start', $list_ctx); ?>
+
                 <?php foreach ($faq_data as $faq) :
                     $faq_id = empty($faq['id']) ? '' : $faq['id'];
                     $faq_title = empty($faq['title']) ? '' : $faq['title'];
@@ -87,6 +107,8 @@ class Djebel_Faq_Plugin
                         </div>
                     </div>
                 <?php endforeach; ?>
+
+                <?php Dj_App_Hooks::doAction('app.plugin.faq.list_end', $list_ctx); ?>
             </div>
         </div>
         <?php
@@ -97,11 +119,21 @@ class Djebel_Faq_Plugin
      * FAQ shortcodes ships one copy instead of one per shortcode - the JS binds every
      * .djebel-plugin-faq-item on the page, so a second copy would only re-bind them.
      * The script defers to DOMContentLoaded, so emitting it ahead of the markup is fine.
+     * The app.plugin.faq.print_assets filter is asked for every FAQ on the page, with the
+     * shortcode's params: an off word (0, false, 'no', 'off') keeps this plugin's CSS and JS out,
+     * for a site that ships its own. Anything else, a forgotten return included, prints them.
+     * @param array $ctx params, faq_data
      * @return bool whether anything was emitted
      */
-    public function renderAssets()
+    public function renderAssets($ctx = [])
     {
         static $rendered = false;
+
+        $print_assets = Dj_App_Hooks::applyFilter('app.plugin.faq.print_assets', true, $ctx);
+
+        if (Dj_App_Util::isDisabled($print_assets)) {
+            return false;
+        }
 
         if ($rendered) {
             return false;
@@ -304,6 +336,15 @@ class Djebel_Faq_Plugin
         return true;
     }
 
+    /**
+     * The answers of one collection, from the cache while none of its files changed. The
+     * app.plugin.faq.cache_params filter gets how the list is cached, with the collection's id.
+     * The list itself is filtered while it is built (app.plugin.faq.data), before its answers are
+     * cleaned and cached; there is no filter over the list returned here, since one would come
+     * after the cleaning.
+     * @param array $params id: the collection
+     * @return array
+     */
     public function getFaqData($params = [])
     {
         $collection_id = empty($params['id']) ? '' : $params['id'];
@@ -313,6 +354,9 @@ class Djebel_Faq_Plugin
         // Read it back through the getter so an omitted id lands on the same fallback
         // every caller gets, instead of each method carrying its own copy of it.
         $collection_id = $this->getCurrentCollectionId();
+
+        // The folder lookup below gets the id the getter settled on, not the one the shortcode gave
+        $params['id'] = $collection_id;
 
         // What gets cached is the SORTED list, so the sort field belongs in the key —
         // otherwise changing it keeps serving the previous order until the entry expires.
@@ -326,9 +370,19 @@ class Djebel_Faq_Plugin
         $cache_faq = !Dj_App_Util::isDisabled($cache_faq); // if not explicitly disabled.
         $cache_params['enabled'] = $cache_faq;
 
+        $cache_ctx = [ 'collection_id' => $collection_id, ];
+        $filtered_cache_params = Dj_App_Hooks::applyFilter('app.plugin.faq.cache_params', $cache_params, $cache_ctx);
+
+        if (is_array($filtered_cache_params)) {
+            $cache_params = $filtered_cache_params;
+        }
+
+        // Set after the filter: this plugin's list is never read from or written to another one's files
+        $cache_params['plugin'] = $this->plugin_id;
+
         // Taken before the files are read, so one edited in between is seen on the next visit. This
         // file counts too: an update of the plugin can change what it makes of the same answers.
-        if ($cache_faq) {
+        if (!empty($cache_params['enabled'])) {
             $source_files = $this->getSourceFiles($params);
             $source_files[] = __FILE__;
             $cache_params['stamp'] = Dj_App_File_Util::generateFilesStamp($source_files);
@@ -441,6 +495,7 @@ class Djebel_Faq_Plugin
      * Get data directory path for a FAQ collection
      * Checks public dir first, falls back to private dir
      * Without an explicit id it uses the collection being rendered.
+     * The app.plugin.faq.data_dir filter gets the folder with the collection's id.
      * @param array $params Optional params with 'id' for collection
      * @return string
      */
@@ -453,25 +508,45 @@ class Djebel_Faq_Plugin
         $plugin_params = [ 'plugin' => $this->plugin_id, ];
 
         // Check public data dir first (dj-content/data/app/plugins/)
-        $data_dir = Dj_App_Util::getContentDataDir($plugin_params) . '/' . $formatted_id;
+        $public_data_dir = Dj_App_Util::getContentDataDir($plugin_params) . '/' . $formatted_id;
 
-        if (is_dir($data_dir)) {
-            return $data_dir;
+        if (is_dir($public_data_dir)) {
+            $data_dir = $public_data_dir;
+        } else {
+            // Fall back to private data dir (.ht_djebel/data/app/plugins/)
+            $data_dir = Dj_App_Util::getCorePrivateDataDir($plugin_params) . '/' . $formatted_id;
         }
 
-        // Fall back to private data dir (.ht_djebel/data/app/plugins/)
-        $data_dir = Dj_App_Util::getCorePrivateDataDir($plugin_params) . '/' . $formatted_id;
+        $dir_ctx = [ 'collection_id' => $formatted_id, ];
+        $filtered_data_dir = Dj_App_Hooks::applyFilter('app.plugin.faq.data_dir', $data_dir, $dir_ctx);
+
+        // Anything but a folder name keeps the plugin's own
+        if (!empty($filtered_data_dir) && is_string($filtered_data_dir)) {
+            $data_dir = $filtered_data_dir;
+        }
 
         return $data_dir;
     }
     
     /**
-     * Get the current FAQ collection ID
+     * Get the current FAQ collection ID. The app.plugin.faq.collection_id filter gets it, and what
+     * comes back is made a slug, which keeps it one folder name inside the collections.
      * @return string
      */
     public function getCurrentCollectionId()
     {
         $collection_id = empty($this->current_collection_id) ? 'default' : $this->current_collection_id;
+        $filtered_collection_id = Dj_App_Hooks::applyFilter('app.plugin.faq.collection_id', $collection_id);
+
+        if (empty($filtered_collection_id) || !is_scalar($filtered_collection_id)) {
+            return $collection_id;
+        }
+
+        $filtered_collection_id = Dj_App_String_Util::formatSlug($filtered_collection_id);
+
+        // A listener's id with nothing left once cleaned keeps the plugin's own
+        $collection_id = empty($filtered_collection_id) ? $collection_id : $filtered_collection_id;
+
         return $collection_id;
     }
     
@@ -539,6 +614,9 @@ class Djebel_Faq_Plugin
             'related_faqs' => $related_faqs,
             'file' => $file,
         ];
+
+        $item_ctx = [ 'file' => $file, 'ext' => 'json', 'meta' => $meta, ];
+        $result = $this->filterFaqItem($result, $item_ctx);
 
         return $result;
     }
@@ -619,11 +697,37 @@ class Djebel_Faq_Plugin
             'file' => $file,
         ];
 
+        $item_ctx = [ 'file' => $file, 'ext' => 'md', 'meta' => $meta, ];
+        $result = $this->filterFaqItem($result, $item_ctx);
+
         return $result;
     }
 
     /**
-     * Get hash ID from FAQ metadata with fallback support
+     * Runs one answer, as a file gave it, through the app.plugin.faq.item filter. $ctx carries the
+     * file, its extension and its whole front matter, which holds the fields the item leaves out.
+     * The answer's text is cleaned later with the rest of the list, after this filter.
+     * @param array $item the answer
+     * @param array $ctx file, ext, meta
+     * @return array|null the answer, or null when a listener returned an empty array to leave it out
+     */
+    public function filterFaqItem($item, $ctx = [])
+    {
+        $filtered_item = Dj_App_Hooks::applyFilter('app.plugin.faq.item', $item, $ctx);
+
+        // Anything but an array keeps the answer as the file gave it
+        if (!is_array($filtered_item)) {
+            return $item;
+        }
+
+        $item = empty($filtered_item) ? null : $filtered_item;
+
+        return $item;
+    }
+
+    /**
+     * Get hash ID from FAQ metadata with fallback support. The app.plugin.faq.hash filter gets
+     * it with the front matter.
      *
      * @param array $meta Front matter metadata
      * @return string Hash ID from metadata, empty if not found
@@ -638,6 +742,14 @@ class Djebel_Faq_Plugin
 
         if (empty($hash_id)) {
             $hash_id = empty($meta['id']) ? '' : $meta['id'];
+        }
+
+        $hash_ctx = [ 'meta' => $meta, ];
+        $filtered_hash_id = Dj_App_Hooks::applyFilter('app.plugin.faq.hash', $hash_id, $hash_ctx);
+
+        // Anything but a text or a whole number keeps the plugin's own
+        if (is_string($filtered_hash_id) || is_int($filtered_hash_id)) {
+            $hash_id = (string) $filtered_hash_id;
         }
 
         return $hash_id;
@@ -711,7 +823,8 @@ class Djebel_Faq_Plugin
 
     /**
      * Reads one FAQ item's value for a sort field, normalized so it can be compared:
-     * a file becomes its base name, a date becomes a timestamp.
+     * a file becomes its base name, a date becomes a timestamp. The app.plugin.faq.sort_value
+     * filter gets that value with the item and the field.
      *
      * @param array $item FAQ item
      * @param string $field Field name to read
@@ -721,26 +834,24 @@ class Djebel_Faq_Plugin
     {
         // isset() (not empty()) so a real zero - sort_order: 0 - stays a value, not a miss.
         if (!isset($item[$field])) {
-            return '';
-        }
-
-        $val = $item[$field];
-
-        if ($field == 'file') {
-            $val = Dj_App_File_Util::getBasename($val);
-
-            return $val;
-        }
-
-        if ($field == 'creation_date' || $field == 'last_modified') {
-            $ts = strtotime($val);
+            $val = '';
+        } elseif ($field == 'file') {
+            $val = Dj_App_File_Util::getBasename($item[$field]);
+        } elseif ($field == 'creation_date' || $field == 'last_modified') {
+            $ts = strtotime($item[$field]);
 
             // An unparsable date orders nothing - report it as absent instead.
-            if (empty($ts)) {
-                return '';
-            }
+            $val = empty($ts) ? '' : $ts;
+        } else {
+            $val = $item[$field];
+        }
 
-            return $ts;
+        $sort_ctx = [ 'item' => $item, 'field' => $field, ];
+        $filtered_val = Dj_App_Hooks::applyFilter('app.plugin.faq.sort_value', $val, $sort_ctx);
+
+        // Anything but a text or a number keeps the plugin's own; '' still means the item has none
+        if (is_string($filtered_val) || is_int($filtered_val) || is_float($filtered_val)) {
+            $val = $filtered_val;
         }
 
         return $val;
@@ -750,7 +861,7 @@ class Djebel_Faq_Plugin
      * Sort callback for FAQ items. Compares on the configured field first, then walks
      * the fallback fields, so the order stays stable and predictable whether the site
      * set plugins.djebel-faq.sort_by or not - and even when it names a field the items
-     * don't carry.
+     * don't carry. The app.plugin.faq.compare filter gets the answer with both items.
      *
      * @param array $a First FAQ item
      * @param array $b Second FAQ item
@@ -759,6 +870,7 @@ class Djebel_Faq_Plugin
     public function sortFaqItems($a, $b)
     {
         $sort_fields = $this->getSortFields();
+        $result = 0;
 
         foreach ($sort_fields as $field) {
             $val_a = $this->getSortValue($a, $field);
@@ -771,21 +883,25 @@ class Djebel_Faq_Plugin
 
             // An item carrying the field wins over one that doesn't.
             if ($val_a === '') {
-                return 1;
+                $result = 1;
+                break;
             }
 
             if ($val_b === '') {
-                return -1;
+                $result = -1;
+                break;
             }
 
             if (is_numeric($val_a) && is_numeric($val_b)) {
                 // Compared, not subtracted - a fractional difference truncates to 0.
                 if ($val_a < $val_b) {
-                    return -1;
+                    $result = -1;
+                    break;
                 }
 
                 if ($val_b < $val_a) {
-                    return 1;
+                    $result = 1;
+                    break;
                 }
 
                 continue;
@@ -794,15 +910,26 @@ class Djebel_Faq_Plugin
             $diff = strcasecmp($val_a, $val_b);
 
             if ($diff != 0) {
-                return $diff;
+                $result = $diff;
+                break;
             }
         }
 
-        return 0;
+        $compare_ctx = [ 'item_a' => $a, 'item_b' => $b, ];
+        $filtered_result = Dj_App_Hooks::applyFilter('app.plugin.faq.compare', $result, $compare_ctx);
+
+        // Anything but a whole number keeps the plugin's own order
+        if (is_int($filtered_result)) {
+            $result = $filtered_result;
+        }
+
+        return $result;
     }
 
     /**
-     * Sanitize FAQ content, allowing safe HTML tags
+     * Sanitize FAQ content, allowing safe HTML tags. The app.plugin.faq.allowed_tags filter gets
+     * the tag names with the content in its context, and what it returns is matched against
+     * ALLOWED_TAGS: a tag can be taken out, never added.
      * @param string $content Raw HTML content
      * @return string Sanitized content
      */
@@ -812,11 +939,24 @@ class Djebel_Faq_Plugin
             return '';
         }
 
+        $allowed_tags = self::ALLOWED_TAGS;
+        $tags_ctx = [ 'content' => $content, ];
+        $filtered_tags = Dj_App_Hooks::applyFilter('app.plugin.faq.allowed_tags', $allowed_tags, $tags_ctx);
+
+        if (is_array($filtered_tags)) {
+            $allowed_tags = array_intersect($allowed_tags, $filtered_tags);
+        }
+
         // Allow safe HTML tags for FAQ content
-        $allowed_tags = '<p><br><strong><em><u><ul><ol><li><a><h1><h2><h3><h4><h5><h6><blockquote><code><pre>';
+        $allowed_tags_str = '';
+
+        if (!empty($allowed_tags)) {
+            $allowed_tags_str = implode('><', $allowed_tags);
+            $allowed_tags_str = '<' . $allowed_tags_str . '>';
+        }
 
         // Strip potentially dangerous tags and attributes
-        $content = strip_tags($content, $allowed_tags);
+        $content = strip_tags($content, $allowed_tags_str);
 
         // Additional security: remove any javascript: or data: attributes
         if (strpos($content, ' on') !== false) {

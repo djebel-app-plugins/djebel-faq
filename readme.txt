@@ -153,23 +153,39 @@ $faq_data = [
 
 The plugin uses the following CSS classes for styling:
 
-- `.djebel-faq-container` - Main FAQ container
-- `.djebel-faq-title` - FAQ section title
-- `.djebel-faq-list` - FAQ items container
-- `.djebel-faq-item` - Individual FAQ item
-- `.djebel-faq-question` - Clickable question button
-- `.djebel-faq-answer` - Collapsible answer container
-- `.djebel-faq-answer-content` - Answer content wrapper
-- `.djebel-faq-icon` - Plus/minus icon
+- `.djebel-plugin-faq-container` - Main FAQ container
+- `.djebel-plugin-faq-title` - FAQ section title
+- `.djebel-plugin-faq-list` - FAQ items container
+- `.djebel-plugin-faq-item` - Individual FAQ item
+- `.djebel-plugin-faq-question` - Clickable question button
+- `.djebel-plugin-faq-answer` - Collapsible answer container
+- `.djebel-plugin-faq-answer-content` - Answer content wrapper
+- `.djebel-plugin-faq-icon` - Plus/minus icon
 
 ### Hooks and Filters
 
-#### Filters
+A listener that returns the wrong kind of value, or forgets to return, leaves the plugin's own value in place.
 
-**`app.plugin.faq.data`**
-- Modify FAQ data before rendering
-- Parameters: `$faq_data` - Array of FAQ items
-- Return: Modified FAQ data array
+| Hook | Kind | What it gets | What a listener can do |
+|------|------|--------------|------------------------|
+| `app.plugin.faq.params` | filter | the shortcode's params (`title`, `align`, `render_title`, `id`) | set a default for every page; an array replaces the params |
+| `app.plugin.faq.list_start` | action | `$ctx`: `params`, `faq_data` | print inside the list, before the answers |
+| `app.plugin.faq.list_end` | action | `$ctx`: `params`, `faq_data` | print inside the list, after the answers |
+| `app.plugin.faq.print_assets` | filter | `true`, `$ctx`: `params`, `faq_data` | return an off word (`0`, `false`, `no`, `off`) to keep this plugin's CSS and JS out; asked for every FAQ on the page |
+| `app.plugin.faq.cache_params` | filter | how the list is cached (`ttl`, `enabled`), `$ctx`: `collection_id` | change the time or switch the cache off; the list always stays in this plugin's own cache files |
+| `app.plugin.faq.collection_id` | filter | the collection's id | pick another collection; the id is made a slug, and an empty one keeps the plugin's |
+| `app.plugin.faq.data_dir` | filter | the collection's folder, `$ctx`: `collection_id` | keep the answers in another folder |
+| `app.plugin.faq.scan_for_json` | filter | `false` | return `true` to also read `*.json` answers |
+| `app.plugin.faq.item` | filter | one answer as its file gave it, `$ctx`: `file`, `ext` (`md` or `json`), `meta` (the whole front matter) | change the answer, or return `[]` to leave it out |
+| `app.plugin.faq.hash` | filter | the answer's id, `$ctx`: `meta` | set the id; a text or a whole number |
+| `app.plugin.faq.data` | filter | the whole sorted list | add, remove or change answers before they are cleaned and cached |
+| `app.plugin.faq.allowed_tags` | filter | the HTML tags an answer may keep, `$ctx`: `content` | take tags out; a tag the plugin doesn't allow can't be added |
+| `app.plugin.faq.sort_by` | filter | the field the sort compares first (`plugins.djebel-faq.sort_by`, default `file`) | pick another field |
+| `app.plugin.faq.sort_fields` | filter | every field the sort compares, first to last, `$ctx`: `sort_by` | reorder them or add your own front matter field |
+| `app.plugin.faq.sort_value` | filter | the value one answer is compared by, `$ctx`: `item`, `field` | turn a field into something that sorts; a text or a number, `''` meaning the answer has none |
+| `app.plugin.faq.compare` | filter | the order of two answers (below 0, 0 or above 0), `$ctx`: `item_a`, `item_b` | decide the order; a whole number |
+
+The answers' HTML is cleaned after every filter that can change it, so no listener can put an unsafe tag into the page.
 
 ### Example Customization
 
@@ -211,25 +227,22 @@ Dj_App_Hooks::addFilter('app.plugin.faq.data', 'replace_faq_data');
 
 ## Creating Different FAQ Collections
 
-To create different FAQ collections, create subdirectories in the data folder:
+To create different FAQ collections, create subdirectories in the data folder, `dj-content/data/app/plugins/djebel-faq/`. A collection that isn't there is looked for in `.ht_djebel/data/app/plugins/djebel-faq/`.
 
 ```
-.ht_djebel/data/plugins/djebel-faq/
+dj-content/data/app/plugins/djebel-faq/
 ├── default/           # Default collection (id="default")
-│   ├── 001-general.json
-│   └── 002-installation.json
+│   ├── 001-general.md
+│   └── 002-installation.md
 ├── technical/         # Technical collection (id="technical")
-│   ├── 001-api.json
-│   └── 002-debugging.json
-├── support/           # Support collection (id="support")
-│   ├── 001-account.json
-│   └── 002-billing.json
+│   ├── 001-api.md
+│   └── 002-debugging.md
 └── billing/           # Billing collection (id="billing")
-    ├── 001-payments.json
-    └── 002-refunds.json
+    ├── 001-payments.md
+    └── 002-refunds.md
 ```
 
-Each collection directory should contain JSON files with FAQ data. The collection ID in the shortcode corresponds to the directory name.
+Each collection directory holds one markdown file per answer: its front matter carries the `title`, and its text is the answer. The collection ID in the shortcode corresponds to the directory name. JSON answers are read only when the `app.plugin.faq.scan_for_json` filter says so.
 
 ## Design Features
 
