@@ -474,24 +474,6 @@ class Djebel_Faq_Plugin
     }
 
     /**
-     * This plugin's cache directory. Resolved on first call and memoized, so a request
-     * that never reaches the cache dir never pays for resolving it.
-     *
-     * @return string
-     */
-    public function getCacheDir()
-    {
-        static $cache_dir = null;
-
-        if (is_null($cache_dir)) {
-            $dir_params = [ 'plugin' => $this->plugin_id, ];
-            $cache_dir = Dj_App_Util::getCoreCacheDir($dir_params);
-        }
-
-        return $cache_dir;
-    }
-
-    /**
      * Get data directory path for a FAQ collection
      * Checks public dir first, falls back to private dir
      * Without an explicit id it uses the collection being rendered.
