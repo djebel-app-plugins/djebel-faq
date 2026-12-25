@@ -1,21 +1,10 @@
 <?php
 /*
 dj_plugin_name: Djebel FAQ
-dj_plugin_uri: https://djebel.com/plugins/djebel-faq
 dj_description: Minimalistic FAQ plugin with collapsible items. Supports custom FAQ data with title, content, and auto-generated IDs.
 dj_version: 1.0.0
-dj_load_priority: 20
-dj_tags: faq, accordion, help, support
-dj_stable_version: 1.0.0
-dj_min_php_ver: 7.4
-dj_min_dj_app_ver: 1.0.0
-dj_tested_with_dj_app_ver: 1.0.0
-dj_author_name: Svetoslav Marinov (Slavi)
-dj_company_name: Orbisius
-dj_author_uri: https://orbisius.com
-dj_text_domain: djebel-faq
-dj_license: gpl2
-dj_requires: djebel-markdown
+dj_license: GPL-2.0-or-later
+dj_requires_plugin: djebel-markdown
 dj_requires_lib: djebel-core-lib-html
 */
 
