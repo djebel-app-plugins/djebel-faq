@@ -7,7 +7,7 @@ dj_version: 1.0.0
 dj_load_priority: 20
 dj_tags: faq, accordion, help, support
 dj_stable_version: 1.0.0
-dj_min_php_ver: 5.6
+dj_min_php_ver: 7.4
 dj_min_dj_app_ver: 1.0.0
 dj_tested_with_dj_app_ver: 1.0.0
 dj_author_name: Svetoslav Marinov (Slavi)
@@ -16,12 +16,15 @@ dj_author_uri: https://orbisius.com
 dj_text_domain: djebel-faq
 dj_license: gpl2
 dj_requires: djebel-markdown
+dj_requires_lib: djebel-core-lib-html
 */
 
 $obj = new Djebel_Faq_Plugin();
 
 class Djebel_Faq_Plugin
 {
+    const HTML_LIB_ID = 'djebel-core-lib-html';
+
     // Sort field when the site sets none. Items ship as NNN-slug.md, so the file name
     // carries the author's intended order without any front matter.
     const SORT_BY_DEFAULT = 'file';
@@ -460,8 +463,8 @@ class Djebel_Faq_Plugin
         $faq_data = Dj_App_Hooks::applyFilter('app.plugin.faq.data', $faq_data);
 
         // Sanitized here, not at render: this result is what gets cached, so the
-        // strip_tags + preg_replace pass runs once per cache fill instead of on every
-        // request. Runs after the data filter so hooked-in content is covered too.
+        // cleaning runs once per cache fill instead of on every request.
+        // Runs after the data filter so hooked-in content is covered too.
         foreach ($faq_data as $idx => $faq_item) {
             if (empty($faq_item['content'])) {
                 continue;
@@ -913,7 +916,8 @@ class Djebel_Faq_Plugin
      * the tag names with the content in its context, and what it returns is matched against
      * ALLOWED_TAGS: a tag can be taken out, never added.
      * @param string $content Raw HTML content
-     * @return string Sanitized content
+     * @return string Sanitized content, empty when the HTML lib can't be loaded: an answer that
+     *                can't be cleaned is never printed
      */
     public function sanitizeContent($content)
     {
@@ -929,30 +933,18 @@ class Djebel_Faq_Plugin
             $allowed_tags = array_intersect($allowed_tags, $filtered_tags);
         }
 
-        // Allow safe HTML tags for FAQ content
-        $allowed_tags_str = '';
+        // A site can bring its own version of the class, already loaded
+        if (!class_exists('Dj_App_Core_Lib_Html')) {
+            $lib_res_obj = Dj_App_Lib::loadLib(self::HTML_LIB_ID);
 
-        if (!empty($allowed_tags)) {
-            $allowed_tags_str = implode('><', $allowed_tags);
-            $allowed_tags_str = '<' . $allowed_tags_str . '>';
+            if (!$lib_res_obj->loaded) {
+                return '';
+            }
         }
 
-        // Strip potentially dangerous tags and attributes
-        $content = strip_tags($content, $allowed_tags_str);
-
-        // Additional security: remove any javascript: or data: attributes
-        if (strpos($content, ' on') !== false) {
-            $content = preg_replace('#\s*on\w+\s*=\s*["\'][^"\']*["\']#si', '', $content);
-        }
-
-        if (stripos($content, 'javascript:') !== false) {
-            $content = preg_replace('#\s*javascript\s*:#si', '', $content);
-        }
-
-        if (stripos($content, 'data:') !== false) {
-            $content = preg_replace('#\s*data\s*:#si', '', $content);
-        }
-
+        $html_obj = Dj_App_Core_Lib_Html::getInstance();
+        $clean_params = [ 'allowed_tags' => $allowed_tags, ];
+        $content = $html_obj->clean($content, $clean_params);
         $content = Dj_App_String_Util::trim($content);
 
         return $content;

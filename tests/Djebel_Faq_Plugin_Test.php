@@ -16,6 +16,7 @@ class Djebel_Faq_Plugin_Test extends TestCase
 
         $options_obj = Dj_App_Options::getInstance();
         $this->original_options = $options_obj->getAll();
+        $this->loadHtmlLib();
 
         Dj_App_Hooks::addFilter('app.config.content_data_dir', [$this, 'filterContentDataDir']);
         Dj_App_Hooks::addFilter('app.cache.dir', [$this, 'filterCacheDir']);
@@ -183,7 +184,7 @@ class Djebel_Faq_Plugin_Test extends TestCase
 
     /**
      * Pins that a site's filter can take tags out of an answer and never add one: the answer keeps
-     * its paragraph, loses its bold text's tag, and its script tag still goes.
+     * its paragraph, loses its bold text's tag, and its script still goes.
      */
     public function testSanitizeContentKeepsOnlyTheTagsAFilterLeavesIn()
     {
@@ -199,8 +200,56 @@ class Djebel_Faq_Plugin_Test extends TestCase
         }
 
         $this->assertTrue($is_removed, 'the allowed tags listener came off');
-        $this->assertSame('<p>One two</p>alert(1)', $sanitized_content);
+        $this->assertSame('<p>One two</p>', $sanitized_content);
         $this->assertSame($content, $this->last_ctx['content']);
+    }
+
+    /**
+     * Pins that an answer keeps its words, its links and its code, whatever they say: "data:" and
+     * "on = " are text there, and __site_url__ is filled in later, when the page is printed.
+     */
+    public function testSanitizeContentKeepsTheAnswersText()
+    {
+        $faq_obj = new Djebel_Faq_Plugin();
+
+        $contents = [
+            '<p><a href="__site_url__/contact">Contact</a></p>',
+            '<p>We keep this data: your name. A javascript: link is refused.</p>',
+            '<p>Set the timeout on = "5" и <strong>запази</strong>.</p>',
+            '<p><a href="/contact" title="Write to us">Contact</a> or <a href="https://example.com/?a=1&amp;b=2">read more</a></p>',
+            '<pre><code class="language-php">$is_on = 1 &lt; 2;</code></pre>',
+            '<h3>Steps</h3><ul><li>One</li></ul><ol><li><em>Two</em></li></ol><blockquote><p><u>Three</u></p></blockquote>',
+        ];
+
+        foreach ($contents as $content) {
+            $sanitized_content = $faq_obj->sanitizeContent($content);
+
+            $this->assertSame($content, $sanitized_content);
+        }
+    }
+
+    /**
+     * Pins that nothing that can run stays in an answer, in spellings that get past a search for
+     * the usual one.
+     */
+    public function testSanitizeContentTakesOutWhatCanRun()
+    {
+        $faq_obj = new Djebel_Faq_Plugin();
+
+        $expected_contents = [
+            '<p onclick=alert(1)>x</p>' => '<p>x</p>',
+            "<p\tonclick=\"alert(1)\">x</p>" => '<p>x</p>',
+            '<a href="/x"/onclick="alert(1)">x</a>' => '<a href="/x">x</a>',
+            '<a href="java&#115;cript:alert(1)">x</a>' => '<a>x</a>',
+            '<a href="jajavascript:vascript:alert(1)">x</a>' => '<a>x</a>',
+            '<p>One</p><img src=x onerror=alert(1)>' => '<p>One</p>',
+        ];
+
+        foreach ($expected_contents as $content => $expected_content) {
+            $sanitized_content = $faq_obj->sanitizeContent($content);
+
+            $this->assertSame($expected_content, $sanitized_content);
+        }
     }
 
     public function filterCompareReversed($result, $ctx = [])
@@ -551,6 +600,27 @@ class Djebel_Faq_Plugin_Test extends TestCase
         $this->assertFalse($is_printed);
         $this->assertSame('', $assets_html);
         $this->assertSame($assets_ctx, $this->last_ctx);
+    }
+
+    /**
+     * Loads the HTML lib of the site this plugin sits in. The plugin can be inside the site's private
+     * dir or outside it, so the folders above are tried one by one.
+     */
+    private function loadHtmlLib()
+    {
+        $dir = dirname(__DIR__);
+        $parent_dir = dirname($dir);
+        $lib_dir = $dir . '/.ht_djebel/app/lib';
+
+        while ($parent_dir != $dir && !is_dir($lib_dir . '/' . Djebel_Faq_Plugin::HTML_LIB_ID)) {
+            $dir = $parent_dir;
+            $parent_dir = dirname($dir);
+            $lib_dir = $dir . '/.ht_djebel/app/lib';
+        }
+
+        $lib_params = [ 'dir' => $lib_dir, ];
+        $lib_res_obj = Dj_App_Lib::loadLib(Djebel_Faq_Plugin::HTML_LIB_ID, $lib_params);
+        $this->assertTrue($lib_res_obj->loaded, "the site's private dir has no HTML lib");
     }
 
     private function writeFaq($name, $content)

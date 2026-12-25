@@ -19,7 +19,12 @@ A minimalistic and user-friendly FAQ plugin for Djebel applications. Features co
 1. Place the plugin folder in your `dj-app/dj-content/plugins/` directory
 2. The plugin will automatically load when Djebel starts
 3. CSS and JavaScript are automatically included when the shortcode is used
-4. No additional configuration required
+4. Add the lib that cleans the answers' HTML, `djebel-core-lib-html`, to the site's `.ht_djebel/app/lib/`. Without it the plugin is skipped and the log says so:
+
+```bash
+git submodule add https://github.com/djebel-app-libs/djebel-core-lib-html.git \
+    .ht_djebel/app/lib/djebel-core-lib-html
+```
 
 ## Usage
 
@@ -144,7 +149,7 @@ $faq_data = [
 ### Data Fields
 
 - **`title`** - The question/title displayed in the FAQ item
-- **`content`** - The answer content (supports HTML)
+- **`content`** - The answer content (supports HTML): `p br strong em u ul ol li a h1-h6 blockquote code pre`, with `href` and `title` on a link and `class` on `code` and `pre`. Any other tag or attribute is taken out
 - **`id`** - Auto-generated unique identifier (first 8 characters of SHA1 hash)
 
 ## Customization
@@ -216,7 +221,7 @@ function replace_faq_data($faq_data) {
         ],
         [
             'title' => 'What are the system requirements?',
-            'content' => '<p>Djebel requires PHP 5.6+ and a modern web server.</p>',
+            'content' => '<p>Djebel requires PHP 7.4+ and a modern web server.</p>',
             'id' => 'req_001'
         ]
     ];
@@ -283,8 +288,9 @@ Each collection directory holds one markdown file per answer: its front matter c
 
 ## Requirements
 
-- **PHP:** 5.6 or higher
+- **PHP:** 7.4 or higher
 - **Djebel App:** 1.0.0 or higher
+- **Lib:** `djebel-core-lib-html`
 - **JavaScript:** Enabled (for interactive functionality)
 
 ## Changelog
